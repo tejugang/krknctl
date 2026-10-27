@@ -57,6 +57,7 @@ var expectedArchiveGVKs = map[string]schema.GroupVersionKind{
 const (
 	maxExtractFileSize     = 256 << 20
 	maxCumulativeExtracted = 1 << 30
+	maxExtractEntries      = 10_000
 
 	workflowConfigMapsFilename = "workflow-configmaps.json"
 	reportConfigMapsFilename   = "report-configmaps.json"
@@ -414,6 +415,9 @@ func applyResource(ctx context.Context, dynClient dynamic.Interface, namespace s
 		delete(obj.Object, "status")
 	}
 
+	obj.SetOwnerReferences(nil)
+	obj.SetFinalizers(nil)
+
 	existing, getErr := resource.Get(ctx, obj.GetName(), metav1.GetOptions{})
 	if getErr != nil && !apierrors.IsNotFound(getErr) {
 		return fmt.Errorf("failed to check existing resource %s/%s: %w", gvr.Resource, obj.GetName(), getErr)
@@ -742,6 +746,10 @@ func extractTarGz(archivePath, destDir string) error {
 		if err != nil {
 			return fmt.Errorf("error reading tar: %w", err)
 		}
+		files++
+		if files > maxExtractEntries {
+			return fmt.Errorf("archive exceeds maximum entry count (%d)", maxExtractEntries)
+		}
 		relPath := filepath.Clean(filepath.FromSlash(header.Name))
 		if header.Name == "" || filepath.IsAbs(relPath) || relPath == "." || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("invalid path in archive (path traversal detected): %s", header.Name)
@@ -771,7 +779,6 @@ func extractTarGz(archivePath, destDir string) error {
 				return fmt.Errorf("file %s exceeds maximum allowed size", filepath.Base(relPath))
 			}
 			cumulative += written
-			files++
 			if cumulative > maxCumulativeExtracted {
 				return fmt.Errorf("archive exceeds maximum extracted size (1 GB), files=%d", files)
 			}
